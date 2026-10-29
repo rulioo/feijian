@@ -25,14 +25,7 @@ abstract final class DownloadPath {
   /// Falls back to the app documents directory when the platform reports no
   /// Downloads folder (Android returns null for [getDownloadsDirectory]).
   static Future<Directory> resolve() async {
-    Directory base;
-    try {
-      base =
-          await getDownloadsDirectory() ??
-          await getApplicationDocumentsDirectory();
-    } on Exception {
-      base = await getApplicationDocumentsDirectory();
-    }
+    final Directory base = await _base();
 
     final Directory dir = Directory(
       '${base.path}${Platform.pathSeparator}$folderName',
@@ -45,15 +38,31 @@ abstract final class DownloadPath {
 
   /// The same path, without touching the filesystem — for display in settings.
   static Future<String> displayPath() async {
-    try {
-      final Directory? base = await getDownloadsDirectory();
-      if (base != null) {
-        return '${base.path}${Platform.pathSeparator}$folderName';
-      }
-    } on Exception {
-      // Fall through to the documents directory below.
+    final Directory base = await _base();
+    return '${base.path}${Platform.pathSeparator}$folderName';
+  }
+
+  /// Where received files belong on this platform.
+  ///
+  /// iOS answers [getDownloadsDirectory] as well, and the answer is a trap: it
+  /// is the app's own `Downloads` directory inside the sandbox, which nothing
+  /// outside the app shows. The folder the Files app does show is `Documents`,
+  /// and only because `ios/Runner/Info.plist` sets `UIFileSharingEnabled` — so
+  /// a file sent to an iPhone has to land there or the receiver cannot reach
+  /// it. Asked for by name rather than by dropping the Downloads lookup, which
+  /// would change what Windows and Android do.
+  static Future<Directory> _base() async {
+    if (Platform.isIOS) {
+      return getApplicationDocumentsDirectory();
     }
-    final Directory docs = await getApplicationDocumentsDirectory();
-    return '${docs.path}${Platform.pathSeparator}$folderName';
+    try {
+      return await getDownloadsDirectory() ??
+          await getApplicationDocumentsDirectory();
+    } on Exception {
+      // No Downloads folder on this platform (Android answers null, and a
+      // platform without the concept throws): the documents directory is the
+      // answer that is always there.
+      return getApplicationDocumentsDirectory();
+    }
   }
 }

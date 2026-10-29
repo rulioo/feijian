@@ -25,11 +25,11 @@
 | 自动发现 | UDP 组播 + 广播双通道，零配置发现同局域网终端 |
 | 终端列表 | 显示设备名称、图标、IP、在线状态，实时上下线 |
 | 文字消息 | UTF-8 全语言（中文/英文/日文/阿拉伯语/emoji），送达回执 |
-| 文件传输 | 任意格式单文件，分块流式传输，带进度/取消/断点续传 |
+| 文件传输 | 任意格式单文件，分块流式传输，带进度/取消（**断点续传延后**，`file_accept` 一律回 `resumeFrom: 0`，见 §4.6.1） |
 | 图片传输 | 内联缩略图预览 + 全屏查看 |
 | 文件夹传输 | 递归传输目录结构，接收端自动重建 |
 | 拖拽发送 | Windows 拖拽文件/文件夹到窗口直接发送 |
-| 剪贴板发送 | 粘贴图片直接发送；粘贴文件路径作为文件发送 |
+| 剪贴板发送 | 粘贴图片直接发送；粘贴文件路径作为文件发送 —— **尚未实现**，目前只有「复制消息文字」 |
 | 离线消息 | 对方离线时消息入队，对方上线后自动补发 |
 | 历史记录 | SQLite 本地持久化，重启后可查 |
 | 多语言 UI | v1 英文，i18n 框架从第一天就位，后续零代码加语言 |
@@ -41,7 +41,7 @@
 - ❌ 群聊（1 对 1 对话）
 - ❌ 消息加密（见 §9，协议已预留升级位）
 - ❌ 屏幕共享 / 远程控制
-- ❌ iOS（v1 之后）
+- ❌ iOS（v1 之后；平台工程已于 2026-10-29 生成，但从未构建，见 §7.3）
 
 ### 1.5 命名说明
 
@@ -1190,19 +1190,20 @@ Android 8+ 起，App 退到后台数分钟后会被 Doze 冻结，Socket 被挂�
 
 **拖拽**：`desktop_drop` 包，监听 `DropTarget` 的 `onDragDone`，拿到本地路径列表后逐个判断是文件还是目录。
 
-### 7.3 iOS（后续版本，此处仅记录设计约束）
+### 7.3 iOS（平台目录已生成；未在 Mac 上构建、未在真机验证）
 
-- **必须在 `Info.plist` 声明**，否则 iOS 14+ 完全无法做局域网发现：
-  ```xml
-  <key>NSLocalNetworkUsageDescription</key>
-  <string>Feijian needs local network access to find and connect to nearby devices.</string>
-  <key>NSBonjourServices</key>
-  <array><string>_feijian._tcp</string></array>
-  ```
-  首次运行时系统会弹"允许查找本地网络设备"，用户拒绝则功能全废
-- **后台限制最严**：App 退到后台约 30s 后网络被挂起。合规的后台收发方案只有有限几种（后台音频/VoIP 均有滥用风险）。**设计上接受"iOS 后台不可靠"**，产品文案明示
-- **代码影响**：核心层已与平台解耦，iOS 只需补 UI 适配 + 权限声明 + `CupertinoPageTransitionsBuilder`
-- **建议同时实现 mDNS/DNS-SD 发现**（`_feijian._tcp`），iOS 对 Bonjour 支持最好，且能与其它支持 Bonjour 的工具互发现
+**2026-10-29：`ios/` 已在 Windows 上用 `flutter create --platforms=ios` 生成并配好。** 关键事实：**iOS 只能在 macOS 的 Xcode 上编译**，没有交叉编译这条路 —— 所以仓库里没有 `.ipa`，第一次构建也还没跑过。构建、装机（免费 Apple ID 与付费账号两种）、TestFlight、上架的完整步骤写在 **`ios/readme.md`**；这里只记约束和决定。交付物由 `tool/release_ios.sh` 产出：版本自增（与另外两个平台共用 `tool/bump_version.sh`）→ `flutter build ipa --release` → 把 `.ipa` 拷成 `ios/feijian-<版本>-ios.ipa`（`/ios/*.ipa` 已 gitignore）。**这条脚本只在 macOS 上跑**，其他机器在改版本号之前就退出——先自增再在 `flutter build ipa` 上失败会留下一个没被构建过的版本号。
+
+- **`NSLocalNetworkUsageDescription` 是硬门槛。** iOS 14+ 没有它，局域网流量一律被拒，连权限弹窗都不会出现。用户点了"不允许"则发现功能全废，**而且没有任何错误提示**（表现是设备列表永远空着，见 §4.1.3 的真机现象）。已写进 `Info.plist`。
+- **`NSBonjourServices` 故意不声明。** 本节原先把它和上一条并列写着，那是假设 mDNS 也一起实现。实际发现用的是固定端口上的 UDP 广播（§4.1），不是 Bonjour —— **声明一个从不 browse 的服务类型是 plist 里的假话**。将来实现下面的 mDNS 建议时，`_feijian._tcp` 才需要加进去。
+- **接收文件的落盘目录与其他平台不同。** iOS 上 `getDownloadsDirectory()` 是实现了的，但答案是**沙箱里的 `Downloads`**，Files app 看不到；`UIFileSharingEnabled` 暴露的是 `Documents`。所以 `DownloadPath` 在 `Platform.isIOS` 时直接取 documents（落地为 `Documents/Feijian`），否则文件收到了用户也拿不出来。Windows 和 Android 的行为没动。
+- **`Info.plist` 的另外三条**：`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（前者让 Documents 出现在 Files app，后者让别的 app 原地打开而不是先拷贝）、`ITSAppUsesNonExemptEncryption = false`（§9.1 的明文传输不需要自己的加密，顺手答掉每次上传的出口合规问卷）。
+- **后台限制最严**：App 退到后台约 30s 后网络被挂起。合规的后台收发方案只有有限几种（后台音频/VoIP 均有滥用风险）。**设计上接受"iOS 后台不可靠"**，产品文案明示。
+- **iOS 上明确做不到的**（不是没接线，是平台或插件没有这条路）：接收的图片不进相册（`GallerySaver` 是 Android-only）、没有 "Save as…"（`canSaveAs` 只在三个桌面为真）、拖拽落区收不到东西（`desktop_drop` 没有 iOS 实现 —— `DropRegion` 在 iOS 上不会触发，但也不会崩）、托盘与单实例是 Windows 专有。收文件靠 Files app 里的 `Documents/Feijian`。
+- **新消息在 iOS 上是静音的。** `SystemSoundType.alert` 在移动端（Android 与 iOS）都被忽略，Android 走的是 `MainActivity.kt` 里那条 `MethodChannel('com.feijian.lan/notification_sound')`，iOS 还没有对应的原生一端，于是回落到那个被忽略的调用。修法和 Android 同形（在 `AppDelegate.swift` 里给同一个通道挂 handler），但**故意没写**：这段 Swift 在 Windows 上编不了，与其塞一个没编译过的原生文件进第一个 Mac 构建，不如把它记在 `ios/readme.md` 里。
+- **页面转场不用额外写**：`AppTheme` 没有覆盖 `pageTransitionsTheme`，Flutter 的默认映射在 iOS 上就是 `CupertinoPageTransitionsBuilder`。
+- **建议同时实现 mDNS/DNS-SD 发现**（`_feijian._tcp`），iOS 对 Bonjour 支持最好，且能与其它支持 Bonjour 的工具互发现。
+- **上架前必须换图标**：`Assets.xcassets/AppIcon.appiconset` 现在是 Flutter 的默认图标（Android 的 mipmap 也一样 —— 这个项目还没有产品美术）。能过审，但看起来像个模板。
 
 ---
 

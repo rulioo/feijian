@@ -54,6 +54,12 @@ app.*.map.json
 # again: an output, not source.
 /install/
 
+# An iOS build is made on a Mac and dropped beside the project to be handed
+# over — /ios/ itself is source, but a signed .ipa or .app in it is the same
+# kind of thing as /install/ above.
+/ios/*.ipa
+/ios/*.app
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile

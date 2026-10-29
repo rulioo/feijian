@@ -15,6 +15,11 @@ import 'package:flutter/services.dart';
 /// to be missing. So Windows goes through the framework and Android goes
 /// through the `RingtoneManager` in `MainActivity.kt`.
 ///
+/// **iOS currently falls into the "ignored" case**: there is no native peer for
+/// the channel below, so a message arrives in silence. The fix is a small
+/// handler in `ios/Runner/AppDelegate.swift` — the same shape as Android's — and
+/// it is recorded, with why it has not been written yet, in `ios/readme.md`.
+///
 /// ## Why the system's sound and not one of ours
 ///
 /// A bundled asset would be the same noise on every device, at a volume the
