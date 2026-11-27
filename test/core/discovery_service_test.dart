@@ -248,19 +248,32 @@ AnnouncePacket _announce({
 /// five files at once, a cold first run can starve this isolate for seconds. A
 /// genuine fault still fails the test — the datagram simply never arrives — so
 /// the generous window costs nothing and removes a false failure.
+///
+/// [retry] is for the waits that depend on something being *sent*. A datagram
+/// written successfully can still be dropped — `_FakePeer.sendRaw` exists
+/// because Windows does exactly that — and re-sending while waiting is what a
+/// real device does every [kAnnounceInterval]. Without it such a wait rests on
+/// one un-repeated packet, and its only symptom is a timeout fifteen seconds
+/// later pointing at the peer rather than at the missing datagram.
 Future<void> _waitUntil(
   bool Function() condition, {
   Duration timeout = const Duration(seconds: 15),
   String? reason,
   String Function()? diagnostics,
+  Future<void> Function()? retry,
 }) async {
   final DateTime deadline = DateTime.now().add(timeout);
+  DateTime nextRetry = DateTime.now();
   while (!condition()) {
     if (DateTime.now().isAfter(deadline)) {
       fail(
         'timed out waiting${reason == null ? '' : ' for $reason'}'
         '${diagnostics == null ? '' : '\n${diagnostics()}'}',
       );
+    }
+    if (retry != null && !DateTime.now().isBefore(nextRetry)) {
+      await retry();
+      nextRetry = DateTime.now().add(const Duration(milliseconds: 500));
     }
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
@@ -901,6 +914,10 @@ void main() {
     await _waitUntil(
       () => service.table.length == 1,
       reason: 'the peer',
+      // The one send above is the only thing this test puts on the wire, and a
+      // real device would not rely on it: announces repeat every five seconds.
+      // See [_waitUntil]'s `retry`.
+      retry: () => peer.send(_announce(port: peer.port), port),
       diagnostics: () => '  port=$port peerPort=${peer.port}\n'
           '  table=${service.table.length} running=${service.isRunning}\n'
           '  listeners=${listeners().length} answerers=${answerers().length}\n'
@@ -1078,6 +1095,12 @@ void main() {
     await _waitUntil(
       () => peer.received.isNotEmpty,
       reason: 'a reply after the rebuild',
+      // Two datagrams have to survive for this to pass — the probe and the
+      // unicast answer — and neither is repeated by one send. The refresh the
+      // user presses sends several probe rounds for exactly this reason; a
+      // probe repeated while waiting is the same bet, at the scale of a test.
+      retry: () =>
+          peer.send(_announce(type: AnnounceType.probe, port: peer.port), port),
       diagnostics: () => '  logs=${logs.join(' | ')}',
     );
   });
