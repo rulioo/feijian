@@ -60,6 +60,14 @@ app.*.map.json
 /ios/*.ipa
 /ios/*.app
 
+# The peer that runs on old macOS lives in /macos/, and that name is Flutter's
+# own platform directory. There is no macOS platform target in this project, so
+# Flutter has nothing to find there — but the tool still treats the folder as
+# one and writes its generated files into it on every build. They are outputs,
+# and they are not the peer: the two tracked files in that folder are
+# `mac_peer.py` and `readme.md`.
+/macos/Flutter/
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile

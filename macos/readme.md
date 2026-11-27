@@ -38,6 +38,14 @@ python mac_peer.py --name Old-Mac --inbox ~/Desktop/Feijian
 
 其他选项：`--port`（本机 TCP 端口）、`--discovery-port`（UDP 端口，**一般不要改**）、`--id`（固定设备 id，让 app 认得出还是那台机器）、`--decline`（一律拒收文件）、`--verbose`（打印每一帧）。
 
+## 一个命名上的坑
+
+`macos/` 是 **Flutter 自己的 macOS 平台目录名**。这个项目没有 macOS 平台目标，所以 Flutter 在这里找不到该构建的东西——但它仍然会把这个文件夹当成平台目录，在每次 `flutter build` / `pub get` 时往里写 `Flutter/ephemeral/` 和 `GeneratedPluginRegistrant.swift`。
+
+那些是生成物，已经在根 `.gitignore` 里挡掉（`/macos/Flutter/`），不影响这个文件夹里的两样东西：`mac_peer.py` 和本说明。
+
+如果以后有人跑 `flutter create --platforms=macos .`，它会把一套 Xcode 工程倒进这个目录。**不要那么做**——这个项目没有 macOS 版本，这个文件夹只是一个老 macOS 机器的收发客户端。
+
 ## 这个文件从哪来
 
 `macos/mac_peer.py` 是 **`tool/mac_peer.py` 的拷贝**，源头在 `tool/`。改了源头之后要重新拷一次，否则会分叉：
