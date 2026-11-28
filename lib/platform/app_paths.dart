@@ -23,6 +23,17 @@ abstract final class AppPaths {
   /// directory rather than failing: messaging is this app's purpose, and one
   /// that refuses to start is worse than one whose history lands somewhere
   /// unexpected. The fallback is logged so the surprise is not silent.
+  /// This device's own avatar — design.md §4.3.
+  ///
+  /// A file rather than a database column: the `setting` table is key/value
+  /// TEXT, and the `peer` table's blob column is for what *other* devices
+  /// announced. The picture is the same kind of thing `DownloadPath` hands out,
+  /// so it lives where the app's own files live.
+  static Future<File> avatarFile() async {
+    final Directory dir = await getApplicationSupportDirectory();
+    return File('${dir.path}${Platform.pathSeparator}avatar.png');
+  }
+
   static Future<File> databaseFile() async {
     try {
       final Directory dir = await getApplicationSupportDirectory();

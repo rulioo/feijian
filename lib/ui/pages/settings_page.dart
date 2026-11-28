@@ -1,9 +1,16 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/models/peer.dart';
+import '../../core/utils/avatar_token.dart';
 import '../../l10n/app_localizations.dart';
+import '../../platform/app_paths.dart';
+import '../../state/avatar_provider.dart';
+import '../../state/avatar_service.dart';
 import '../../state/providers.dart';
 import '../../state/settings_provider.dart';
 import '../theme/device_icons.dart';
@@ -23,6 +30,7 @@ class SettingsPage extends ConsumerWidget {
     final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
     final AsyncValue<String> downloadPath = ref.watch(downloadPathProvider);
     final AsyncValue<Peer> self = ref.watch(selfDeviceProvider);
+    final AsyncValue<SelfAvatar?> selfAvatar = ref.watch(selfAvatarProvider);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsTitle)),
@@ -55,8 +63,21 @@ class SettingsPage extends ConsumerWidget {
               ),
               ListTile(
                 title: Text(l10n.settingsAvatar),
-                trailing: const Icon(Icons.chevron_right, size: 20),
-                onTap: () => _notImplemented(context),
+                subtitle: Text(l10n.settingsAvatarHint),
+                leading: _AvatarThumb(bytes: selfAvatar.valueOrNull?.bytes),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (selfAvatar.valueOrNull != null)
+                      IconButton(
+                        tooltip: l10n.avatarRemove,
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        onPressed: () => _removeAvatar(ref, notifier),
+                      ),
+                    const Icon(Icons.chevron_right, size: 20),
+                  ],
+                ),
+                onTap: () => _pickAvatar(ref, notifier),
               ),
             ],
           ),
@@ -280,6 +301,79 @@ Future<void> _editDisplayName(
     ref.read(settingsProvider.notifier).update(
           (AppSettings s) => s.copyWith(displayName: name.isEmpty ? null : name),
         );
+  }
+}
+
+/// The picture that will be announced, or a neutral mark when there is none.
+class _AvatarThumb extends StatelessWidget {
+  const _AvatarThumb({required this.bytes});
+
+  final Uint8List? bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Uint8List? picture = bytes;
+    return Container(
+      width: 40,
+      height: 40,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        shape: BoxShape.circle,
+      ),
+      child: picture == null
+          ? Icon(Icons.person_outline, size: 20, color: scheme.onSurfaceVariant)
+          : Image.memory(
+              picture,
+              width: 40,
+              height: 40,
+              fit: BoxFit.cover,
+              cacheWidth: 128,
+              gaplessPlayback: true,
+            ),
+    );
+  }
+}
+
+/// Picks a picture, scales it, stores it, and gives it a token.
+///
+/// Order matters: the file is written before the token changes, because the
+/// provider watches the token and re-reads the file when it moves. The reverse
+/// would publish a token pointing at the old bytes.
+Future<void> _pickAvatar(WidgetRef ref, SettingsNotifier notifier) async {
+  final Uint8List? bytes = await ref.read(avatarImageProvider).pick();
+  if (bytes == null) {
+    return;
+  }
+  try {
+    final File file = await AppPaths.avatarFile();
+    await file.writeAsBytes(bytes, flush: true);
+  } on FileSystemException catch (error) {
+    // Nothing changed and nothing is announced — the old picture, if any, is
+    // still the one peers see.
+    debugPrint("[avatar] could not save this device's picture: $error");
+    return;
+  }
+  notifier.update(
+    (AppSettings s) => s.copyWith(avatarToken: newAvatarToken()),
+  );
+}
+
+/// Stops announcing a picture and deletes it.
+///
+/// The token goes first: if the file cannot be deleted, an orphan on disk is
+/// harmless, while a file that is still announced after the user removed it is
+/// not.
+Future<void> _removeAvatar(WidgetRef ref, SettingsNotifier notifier) async {
+  notifier.update((AppSettings s) => s.copyWith(clearAvatar: true));
+  try {
+    final File file = await AppPaths.avatarFile();
+    if (await file.exists()) {
+      await file.delete();
+    }
+  } on FileSystemException catch (error) {
+    debugPrint("[avatar] could not delete this device's picture: $error");
   }
 }
 

@@ -17,6 +17,7 @@ class Peer {
     this.lastSeen,
     this.isOnline = false,
     this.isTrusted = false,
+    this.avatarToken,
   });
 
   /// Device UUID, generated once on first install and persisted forever.
@@ -30,6 +31,14 @@ class Peer {
 
   /// User-selectable icon; also used as the default avatar.
   final DeviceIcon icon;
+
+  /// Which version of this peer's picture it is carrying, if it has one.
+  ///
+  /// Opaque and short (see `core/utils/avatar_token.dart`). Null means the peer
+  /// announced no avatar — including an older build that has never heard of the
+  /// field. The bytes are not here on purpose: they are fetched separately when
+  /// the token changes, and a `Peer` is rebuilt by every announce.
+  final String? avatarToken;
 
   /// Free-form OS description, e.g. "Windows 11 23H2". Display only.
   final String? os;
@@ -60,6 +69,7 @@ class Peer {
     DateTime? lastSeen,
     bool? isOnline,
     bool? isTrusted,
+    String? avatarToken,
   }) {
     return Peer(
       id: id,
@@ -72,6 +82,7 @@ class Peer {
       lastSeen: lastSeen ?? this.lastSeen,
       isOnline: isOnline ?? this.isOnline,
       isTrusted: isTrusted ?? this.isTrusted,
+      avatarToken: avatarToken ?? this.avatarToken,
     );
   }
 

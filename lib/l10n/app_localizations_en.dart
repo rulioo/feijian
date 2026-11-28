@@ -332,6 +332,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAvatar => 'Avatar';
 
   @override
+  String get settingsAvatarHint => 'Shown to devices on your network';
+
+  @override
+  String get avatarRemove => 'Remove picture';
+
+  @override
   String get settingsDownloadFolder => 'Download folder';
 
   @override

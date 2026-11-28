@@ -244,6 +244,9 @@ class PeerTable {
         a.os == b.os &&
         a.isOnline == b.isOnline &&
         a.lastIp == b.lastIp &&
-        a.lastPort == b.lastPort;
+        a.lastPort == b.lastPort &&
+        // A new avatar token is a visible change: the list is about to be told
+        // to fetch a different picture.
+        a.avatarToken == b.avatarToken;
   }
 }

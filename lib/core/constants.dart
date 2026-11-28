@@ -253,6 +253,38 @@ const int kTransferPersistBytes = 2 * 1024 * 1024;
 /// overflows this is rejected rather than fragmented.
 const int kMaxAnnounceBytes = 1400;
 
+// --- Avatars (design.md §4.3) ----------------------------------------------
+
+/// Longest accepted avatar token.
+///
+/// A token is not the picture: it is the short string by which a peer says
+/// "this is the version of my avatar". It travels inside the announce, so it is
+/// bounded for the same reason every other string there is.
+const int kMaxAvatarTokenLength = 32;
+
+/// Largest avatar accepted from a peer, in bytes.
+///
+/// One frame carries the whole picture — [kMaxPayload] is 512 KB and a
+/// 256×256 PNG is tens of kilobytes — so there is no chunking, no second
+/// connection and no state machine for this. A peer that wants to send more
+/// than this is not sending an avatar.
+const int kMaxAvatarBytes = 256 * 1024;
+
+/// Largest avatar dimension accepted, in pixels.
+///
+/// This is the bound that matters. The compressed size says nothing about what
+/// decoding costs: 200 KB of PNG can describe 20000×20000 and several gigabytes
+/// of pixels. The decoder reads the size out of the image header before
+/// decoding anything, and a picture above this is refused unread.
+const int kMaxAvatarDimension = 4096;
+
+/// The side an avatar is scaled to on the device that owns it.
+///
+/// Chosen once, at pick time, so what goes on the wire is a thumbnail rather
+/// than whatever the user happened to select. Displaying it at 128 keeps the
+/// decoded size at 64 KB per visible peer.
+const int kAvatarSide = 256;
+
 // --- Message delivery (design.md §4.5) -------------------------------------
 
 const Duration kMsgAckTimeout = Duration(seconds: 10);
@@ -300,4 +332,4 @@ const Duration kShutdownGracePeriod = Duration(milliseconds: 500);
 /// Hand-maintained: keep in sync with `version:` in pubspec.yaml. Reading it at
 /// runtime would mean pulling in package_info_plus, which is not worth a
 /// dependency just for an About row.
-const String kAppVersion = '1.0.17';
+const String kAppVersion = '1.0.20';

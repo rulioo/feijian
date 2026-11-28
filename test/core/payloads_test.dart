@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:feijian/core/constants.dart';
 import 'package:feijian/core/models/manifest_entry.dart';
 import 'package:feijian/core/models/peer.dart';
@@ -1009,6 +1011,82 @@ void main() {
       final PayloadDecode<HelloPayload> decoded = HelloPayload.from(frame);
       expect(decoded.isSuccess, isTrue);
       expect(decoded.value!.deviceId, 'peer-uuid');
+    });
+  });
+
+  group('avatar frames', () {
+    const String token = '3f9a1c0d77b2e4a8';
+
+    // Only the signature is checked by `core/`; whether the pixels are
+    // renderable is decided by the platform layer before anything is stored.
+    final List<int> png = <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D,
+    ];
+
+    test('a request round-trips', () {
+      final Frame frame = const AvatarRequestPayload(token: token).toFrame();
+      final PayloadDecode<AvatarRequestPayload> decoded =
+          AvatarRequestPayload.from(frame);
+      expect(decoded.isSuccess, isTrue, reason: decoded.reason);
+      expect(decoded.value!.token, token);
+    });
+
+    test('a request with a token that is not one is refused', () {
+      final Frame frame =
+          Frame.of(FrameType.avatarGet, <String, Object?>{'token': 'nope'});
+      expect(AvatarRequestPayload.from(frame).isSuccess, isFalse);
+    });
+
+    test('the picture round-trips, payload and all', () {
+      final Uint8List bytes = Uint8List.fromList(png);
+      final Frame frame =
+          AvatarDataPayload(token: token, bytes: bytes).toFrame();
+
+      final PayloadDecode<AvatarDataPayload> decoded =
+          AvatarDataPayload.from(frame);
+      expect(decoded.isSuccess, isTrue, reason: decoded.reason);
+      expect(decoded.value!.token, token);
+      expect(decoded.value!.bytes, bytes);
+      expect(decoded.value!.isPresent, isTrue);
+    });
+
+    test('an empty answer means "no such version", not an error', () {
+      final Frame frame = AvatarDataPayload(
+        token: token,
+        bytes: Uint8List(0),
+      ).toFrame();
+      final PayloadDecode<AvatarDataPayload> decoded =
+          AvatarDataPayload.from(frame);
+      expect(decoded.isSuccess, isTrue);
+      expect(decoded.value!.isPresent, isFalse);
+    });
+
+    test('a picture larger than the bound is refused', () {
+      final Frame frame = Frame.of(
+        FrameType.avatarData,
+        <String, Object?>{'token': token},
+        Uint8List(kMaxAvatarBytes + 1)..setRange(0, 8, png),
+      );
+      expect(AvatarDataPayload.from(frame).isSuccess, isFalse);
+    });
+
+    test('something that is not a PNG or JPEG is refused', () {
+      final Frame frame = Frame.of(
+        FrameType.avatarData,
+        <String, Object?>{'token': token},
+        Uint8List.fromList(<int>[0x4D, 0x5A, 0x90, 0x00]), // an MZ header
+      );
+      expect(AvatarDataPayload.from(frame).isSuccess, isFalse);
+    });
+
+    test('both signatures are recognised', () {
+      expect(looksLikeAvatarImage(Uint8List.fromList(png)), isTrue);
+      expect(
+        looksLikeAvatarImage(Uint8List.fromList(<int>[0xFF, 0xD8, 0xFF, 0xE0])),
+        isTrue,
+      );
+      expect(looksLikeAvatarImage(Uint8List.fromList(<int>[1, 2, 3])), isFalse);
     });
   });
 }

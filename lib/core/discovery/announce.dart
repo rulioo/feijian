@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../constants.dart';
+import '../utils/avatar_token.dart';
 import '../models/peer.dart';
 
 /// The three datagram kinds on the discovery channel — design.md §4.1.
@@ -63,6 +64,7 @@ class AnnouncePacket {
     this.icon,
     this.os,
     this.port,
+    this.avatar,
   });
 
   /// Protocol version. Peers that disagree ignore each other rather than
@@ -90,6 +92,13 @@ class AnnouncePacket {
   /// Free-form OS description; display only.
   final String? os;
 
+  /// Which version of the sender's avatar it has, if it has one.
+  ///
+  /// A token, never the picture: the announce has 1400 bytes to spend and
+  /// repeats every five seconds. The bytes are fetched over the control
+  /// connection when this value changes (`avatar_get` / `avatar_data`).
+  final String? avatar;
+
   /// The sender's TCP/UDP listen port.
   ///
   /// Carried on every packet type, not just `announce`, because the unicast
@@ -109,6 +118,9 @@ class AnnouncePacket {
       if (icon != null) 'icon': icon!.wire,
       if (os != null) 'os': os,
       if (port != null) 'port': port,
+      // Announce only, like the name and platform: a probe is identity-only
+      // and a reply carries no picture either way.
+      if (type == AnnounceType.announce && avatar != null) 'avatar': avatar,
     };
 
     final Uint8List bytes = Uint8List.fromList(utf8.encode(jsonEncode(json)));
@@ -199,6 +211,15 @@ class AnnouncePacket {
       return const AnnounceDecode.failure('missing or invalid port');
     }
 
+    // A token that does not look like one means "no avatar", not "a broken
+    // announce": the rest of the packet is still the truth about the device,
+    // and dropping the device over a display detail would empty the list.
+    final String? announcedAvatar = _stringOrNull(json['avatar']);
+    final String? avatar =
+        announcedAvatar != null && isAvatarToken(announcedAvatar)
+            ? announcedAvatar
+            : null;
+
     return AnnounceDecode.success(
       AnnouncePacket(
         type: type,
@@ -207,6 +228,7 @@ class AnnouncePacket {
         version: version,
         name: name,
         port: port,
+        avatar: avatar,
         deviceType: DeviceType.fromWire(_stringOrNull(json['device'])),
         icon: DeviceIcon.fromWire(_stringOrNull(json['icon'])),
         os: _trimmedOrNull(json['os']),
@@ -230,6 +252,7 @@ class AnnouncePacket {
       lastPort: port,
       lastSeen: seenAt,
       isOnline: true,
+      avatarToken: avatar,
     );
   }
 

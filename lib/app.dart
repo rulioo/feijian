@@ -7,6 +7,7 @@ import 'ui/pages/chat_page.dart';
 import 'ui/pages/devices_page.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/ui_constants.dart';
+import 'ui/widgets/avatar_lifecycle.dart';
 import 'ui/widgets/discovery_lifecycle.dart';
 import 'ui/widgets/message_chime.dart';
 import 'ui/widgets/offer_listener.dart';
@@ -44,8 +45,12 @@ class FeijianApp extends ConsumerWidget {
           // `Localizations` and a widget above it has none. Still outside the
           // navigator, which is the part that matters: the window is revealed
           // before a dialog can be raised on it (§7.2).
-          builder: (BuildContext context, Widget? child) =>
-              TrayLifecycle(child: child ?? const SizedBox.shrink()),
+          builder: (BuildContext context, Widget? child) => TrayLifecycle(
+            // Inside the builder rather than above MaterialApp: the avatar
+            // service reads the settings provider, which is above this, but the
+            // widget itself has no reason to be rebuilt by navigation.
+            child: AvatarLifecycle(child: child ?? const SizedBox.shrink()),
+          ),
           // Inside the navigator, so an offer can put a dialog on screen from
           // wherever the user happens to be (§9.2).
           home: const OfferListener(child: HomeShell()),

@@ -41,6 +41,9 @@ final FutureProvider<Peer> selfDeviceProvider = FutureProvider<Peer>((
     // user to remember and one rule for a firewall.
     lastPort: settings.listenPort,
     isOnline: true,
+    // Carried into every announce so peers know which picture to ask for; the
+    // bytes themselves never travel in a datagram (§4.3).
+    avatarToken: settings.avatarToken,
   );
 });
 

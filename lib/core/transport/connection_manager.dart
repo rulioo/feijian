@@ -41,6 +41,21 @@ class IncomingTransferFrame {
   String toString() => 'IncomingTransferFrame($peerId, ${frame.type})';
 }
 
+/// An avatar frame from a peer — `avatar_get` or `avatar_data` — §4.3.
+///
+/// Passed up unparsed, like [IncomingTransferFrame]: the manager owns the
+/// socket, and deciding what a picture is belongs to the layer that stores and
+/// shows it.
+class IncomingAvatarFrame {
+  const IncomingAvatarFrame({required this.peerId, required this.frame});
+
+  final String peerId;
+  final Frame frame;
+
+  @override
+  String toString() => 'IncomingAvatarFrame($peerId, ${frame.type})';
+}
+
 /// A message we sent that the peer has confirmed receiving.
 class MessageDelivered {
   const MessageDelivered({required this.peerId, required this.msgId});
@@ -199,6 +214,9 @@ class ConnectionManager {
       StreamController<MessageDeliveryFailed>.broadcast();
   final StreamController<DataConnection> _dataConnections =
       StreamController<DataConnection>.broadcast();
+  final StreamController<IncomingAvatarFrame> _avatarFrames =
+      StreamController<IncomingAvatarFrame>.broadcast();
+
   final StreamController<IncomingTransferFrame> _transferFrames =
       StreamController<IncomingTransferFrame>.broadcast();
 
@@ -253,6 +271,10 @@ class ConnectionManager {
   /// about a transfer, and a pool that held them for a session layer which
   /// never arrived would grow without bound.
   Stream<IncomingTransferFrame> get transferFrames => _transferFrames.stream;
+
+  /// `avatar_get` and `avatar_data` (§4.3). Dropped when nothing is listening —
+  /// a build without avatars simply never answers.
+  Stream<IncomingAvatarFrame> get avatarFrames => _avatarFrames.stream;
 
   /// The bound listen port, or null when stopped.
   int? get boundPort => _server?.boundPort;
@@ -354,6 +376,7 @@ class ConnectionManager {
       _failed.close(),
       _dataConnections.close(),
       _transferFrames.close(),
+      _avatarFrames.close(),
     ]);
     _routed.clear();
   }
@@ -1025,6 +1048,17 @@ class ConnectionManager {
         if (!_transferFrames.isClosed) {
           _transferFrames.add(
             IncomingTransferFrame(peerId: peerId, frame: frame),
+          );
+        }
+        return;
+
+      case FrameType.avatarGet:
+      case FrameType.avatarData:
+        // The avatar conversation (§4.3). One frame each way, on the connection
+        // that is already open — no data connection for a thumbnail.
+        if (!_avatarFrames.isClosed) {
+          _avatarFrames.add(
+            IncomingAvatarFrame(peerId: peerId, frame: frame),
           );
         }
         return;

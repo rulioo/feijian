@@ -657,6 +657,18 @@ abstract class AppLocalizations {
   /// **'Avatar'**
   String get settingsAvatar;
 
+  /// No description provided for @settingsAvatarHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown to devices on your network'**
+  String get settingsAvatarHint;
+
+  /// No description provided for @avatarRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove picture'**
+  String get avatarRemove;
+
   /// No description provided for @settingsDownloadFolder.
   ///
   /// In en, this message translates to:

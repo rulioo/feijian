@@ -27,6 +27,7 @@ class AppSettings {
     this.minimizeToTray = true,
     this.backgroundService = true,
     this.languageCode,
+    this.avatarToken,
   });
 
   /// Null means "use the system hostname".
@@ -60,6 +61,13 @@ class AppSettings {
   /// Null means "follow the system language" (design.md §8.2).
   final String? languageCode;
 
+  /// The version of this device's avatar on file, or null when it has none.
+  ///
+  /// Opaque: see `core/utils/avatar_token.dart`. Kept in settings rather than
+  /// beside the file so the announce can carry it without a disk read on the
+  /// announce path.
+  final String? avatarToken;
+
   AppSettings copyWith({
     String? displayName,
     DeviceIcon? deviceIcon,
@@ -72,6 +80,8 @@ class AppSettings {
     bool? minimizeToTray,
     bool? backgroundService,
     String? languageCode,
+    String? avatarToken,
+    bool clearAvatar = false,
   }) {
     return AppSettings(
       displayName: displayName ?? this.displayName,
@@ -86,6 +96,10 @@ class AppSettings {
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       backgroundService: backgroundService ?? this.backgroundService,
       languageCode: languageCode ?? this.languageCode,
+      // `??` cannot express "set this back to null", and removing a picture is
+      // exactly that — hence the flag rather than another sentinel.
+      avatarToken:
+          clearAvatar ? null : (avatarToken ?? this.avatarToken),
     );
   }
 }
@@ -171,6 +185,8 @@ Map<String, String> _encode(AppSettings s) {
     SettingKeys.minimizeToTray: '${s.minimizeToTray}',
     SettingKeys.backgroundService: '${s.backgroundService}',
     if (s.languageCode != null) SettingKeys.languageCode: s.languageCode!,
+    // Always written, empty when there is none: see [SettingKeys.avatarToken].
+    SettingKeys.avatarToken: s.avatarToken ?? '',
   };
 }
 
@@ -205,6 +221,9 @@ AppSettings _decode(Map<String, String> stored) {
       defaults.backgroundService,
     ),
     languageCode: stored[SettingKeys.languageCode],
+    avatarToken: (stored[SettingKeys.avatarToken] ?? '').isEmpty
+        ? null
+        : stored[SettingKeys.avatarToken],
   );
 }
 

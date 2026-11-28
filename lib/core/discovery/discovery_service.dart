@@ -837,6 +837,9 @@ class DiscoveryService implements PeerSource {
       // On every type, so a reply to a probe reaches a peer that moved off the
       // default port.
       port: self.lastPort,
+      // Announce only, like the name and icon: a probe is identity-only, and a
+      // reply carries no picture either way.
+      avatar: full ? self.avatarToken : null,
     ).encode();
   }
 

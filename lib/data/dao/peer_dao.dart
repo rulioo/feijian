@@ -63,6 +63,42 @@ class PeerDao {
         );
   }
 
+  /// Stores [bytes] as this peer's avatar, or clears it when null.
+  ///
+  /// Deliberately not part of [recordSeen]: that one is driven by announces,
+  /// which repeat every five seconds, and the column is the peer's own choice
+  /// rather than a heartbeat. The caller decided this is the version it wanted
+  /// before calling.
+  /// Returns how many rows were touched — 0 means there is no row yet.
+  ///
+  /// The caller has to care: an avatar is fetched in answer to an announce, and
+  /// the row that announce creates is written by a different listener on the
+  /// same event. Losing the picture because it arrived first would be a race
+  /// nobody could reproduce and nothing would report.
+  Future<int> recordAvatar(String id, Uint8List? bytes) {
+    return (_db.update(_db.peers)..where((Peers t) => t.id.equals(id)))
+        .write(PeersCompanion(avatar: Value<Uint8List?>(bytes)));
+  }
+
+  /// Every stored avatar, keyed by device id.
+  ///
+  /// Only two columns are selected, and it is a one-shot read rather than a
+  /// watched query. A plain `select(peers)` would drag each row's blob through
+  /// every query the peer list runs; and a *stream* from this table keeps a
+  /// drift query store open for the life of the widget tree, which in a widget
+  /// test is a pending zero-duration timer at teardown. The avatar service is
+  /// the only writer, so it reads once and then keeps its own cache.
+  Future<Map<String, Uint8List>> allAvatars() async {
+    final query = _db.selectOnly(_db.peers)
+      ..addColumns(<Expression<Object>>[_db.peers.id, _db.peers.avatar])
+      ..where(_db.peers.avatar.isNotNull());
+    final List<TypedResult> rows = await query.get();
+    return <String, Uint8List>{
+      for (final TypedResult row in rows)
+        row.read(_db.peers.id)!: row.read(_db.peers.avatar)!,
+    };
+  }
+
   Future<PeerRow?> byId(String id) {
     return (_db.select(_db.peers)..where((Peers t) => t.id.equals(id)))
         .getSingleOrNull();

@@ -61,6 +61,9 @@ final FutureProvider<LanService> lanServiceProvider = FutureProvider<LanService>
           icon: self.icon,
           port: settings.listenPort,
           version: kProtocolVersion,
+          // What this build can do, so a peer knows there is any point asking
+          // for a picture (§4.3). Absent means "never ask".
+          caps: const <String>['avatar'],
         ),
         onLog: (String message) => debugPrint('[conn] $message'),
       ),

@@ -14,6 +14,7 @@ AnnouncePacket _announce({
   String? os = 'Windows 11',
   int port = 24250,
   DateTime? ts,
+  String? avatar,
 }) {
   return AnnouncePacket(
     type: AnnounceType.announce,
@@ -24,6 +25,7 @@ AnnouncePacket _announce({
     icon: icon,
     os: os,
     port: port,
+    avatar: avatar,
   );
 }
 
@@ -419,5 +421,18 @@ void main() {
 
     _touch(table, _announce());
     expect(table.lastSeenOf('peer-1'), _t0);
+  });
+
+  group('the avatar token', () {
+    test('a new token is a visible change, the same one is not', () {
+      final PeerTable table = PeerTable();
+      expect(_touch(table, _announce(avatar: 'aaaaaaaa')), isTrue,
+          reason: 'the peer appears');
+      expect(_touch(table, _announce(avatar: 'aaaaaaaa')), isFalse,
+          reason: 'a routine announce with the same picture');
+      expect(_touch(table, _announce(avatar: 'bbbbbbbb')), isTrue,
+          reason: 'the list is about to fetch a different picture');
+      expect(table['peer-1']!.avatarToken, 'bbbbbbbb');
+    });
   });
 }

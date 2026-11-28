@@ -198,6 +198,8 @@
   "settingsDisplayName": "Display name",
   "settingsDeviceIcon": "Device icon",
   "settingsAvatar": "Avatar",
+  "settingsAvatarHint": "Shown to devices on your network",
+  "avatarRemove": "Remove picture",
   "settingsDownloadFolder": "Download folder",
   "settingsConfirmReceiving": "Confirm before receiving",
   "settingsConfirmReceivingHint": "Ask before accepting a file or photo. Off means anything sent to this device is received straight away.",

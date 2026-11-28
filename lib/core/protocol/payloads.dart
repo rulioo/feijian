@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../constants.dart';
 import '../models/manifest_entry.dart';
 import '../models/peer.dart';
+import '../utils/avatar_token.dart';
 import 'frame_codec.dart';
 
 /// The outcome of reading a payload off a frame.
@@ -817,4 +819,110 @@ DateTime _timestamp(Frame frame, String key) {
     return DateTime.now();
   }
   return parsed;
+}
+
+/// `avatar_get` — "send me the picture you announced as [token]" — §4.3.
+///
+/// The picture itself never rides in an announce: that datagram has 1400 bytes
+/// for everything and repeats every five seconds. This asks for the bytes once,
+/// on the control connection that is already open, and the answer is one frame.
+class AvatarRequestPayload {
+  const AvatarRequestPayload({required this.token});
+
+  /// The version being asked for. Echoed back in the answer so a picture that
+  /// changed between the announce and the request cannot be stored under the
+  /// wrong token.
+  final String token;
+
+  Frame toFrame() {
+    return Frame.of(FrameType.avatarGet, <String, Object?>{'token': token});
+  }
+
+  static PayloadDecode<AvatarRequestPayload> from(Frame frame) {
+    final String? token = _string(frame, 'token');
+    if (token == null || !isAvatarToken(token)) {
+      return const PayloadDecode<AvatarRequestPayload>.failure(
+          'missing or invalid "token"');
+    }
+    return PayloadDecode<AvatarRequestPayload>.success(
+      AvatarRequestPayload(token: token),
+    );
+  }
+}
+
+/// `avatar_data` — the picture, or an empty payload for "I have no such
+/// version" — §4.3.
+class AvatarDataPayload {
+  const AvatarDataPayload({required this.token, required this.bytes});
+
+  final String token;
+
+  /// The image, exactly as the owner stores it. Empty means the owner has no
+  /// avatar, or no longer has the version that was asked for.
+  final Uint8List bytes;
+
+  bool get isPresent => bytes.isNotEmpty;
+
+  Frame toFrame() {
+    return Frame.of(
+      FrameType.avatarData,
+      <String, Object?>{'token': token},
+      bytes.isEmpty ? null : bytes,
+    );
+  }
+
+  static PayloadDecode<AvatarDataPayload> from(Frame frame) {
+    final String? token = _string(frame, 'token');
+    if (token == null || !isAvatarToken(token)) {
+      return const PayloadDecode<AvatarDataPayload>.failure(
+          'missing or invalid "token"');
+    }
+    final Uint8List bytes = frame.payload ?? Uint8List(0);
+    if (bytes.length > kMaxAvatarBytes) {
+      return PayloadDecode<AvatarDataPayload>.failure(
+          'avatar of ${bytes.length} bytes exceeds $kMaxAvatarBytes');
+    }
+    // The compressed size is not the danger; what the bytes claim to be is.
+    // A picture is a PNG or a JPEG, and anything else is not stored, not
+    // decoded and not shown.
+    if (bytes.isNotEmpty && !looksLikeAvatarImage(bytes)) {
+      return const PayloadDecode<AvatarDataPayload>.failure(
+          'avatar is not a PNG or JPEG');
+    }
+    return PayloadDecode<AvatarDataPayload>.success(
+      AvatarDataPayload(token: token, bytes: bytes),
+    );
+  }
+}
+
+/// Whether [bytes] begins with a PNG or JPEG signature.
+///
+/// The cheapest possible format check, and the one that belongs in `core/`: it
+/// needs no decoder and no Flutter. The expensive check — how many pixels those
+/// bytes describe — needs `dart:ui` and lives in `platform/avatar_image.dart`,
+/// where the service asks for it before storing anything.
+bool looksLikeAvatarImage(Uint8List bytes) {
+  const List<int> png = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  const List<int> jpeg = <int>[0xFF, 0xD8, 0xFF];
+  if (bytes.length >= png.length) {
+    bool matches = true;
+    for (int i = 0; i < png.length; i++) {
+      if (bytes[i] != png[i]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      return true;
+    }
+  }
+  if (bytes.length >= jpeg.length) {
+    for (int i = 0; i < jpeg.length; i++) {
+      if (bytes[i] != jpeg[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
 }

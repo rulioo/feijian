@@ -19,7 +19,7 @@ import '../../state/lan_service.dart';
 import '../../state/providers.dart';
 import '../../state/transfer_provider.dart';
 import '../../state/transfer_service.dart';
-import '../theme/device_icons.dart';
+import '../widgets/my_device_card.dart';
 import '../widgets/drop_region.dart';
 import '../widgets/message_bubble.dart';
 import 'image_viewer_page.dart';
@@ -1076,7 +1076,10 @@ class _ChatHeader extends StatelessWidget {
 
     return Row(
       children: <Widget>[
-        Icon(peer.icon.filledGlyph, size: 22, color: theme.colorScheme.primary),
+        // The picture when the peer has one, the icon when it does not — the
+        // same rule the device list follows, at the size an app bar has room
+        // for.
+        PeerAvatar(peer: peer, online: online, size: 32),
         const SizedBox(width: 10),
         Flexible(
           child: Column(

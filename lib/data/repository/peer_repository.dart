@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:feijian/data/dao/peer_dao.dart';
 import 'package:feijian/data/database.dart';
 
@@ -44,6 +46,16 @@ class PeerRepository {
       lastSeen: at.millisecondsSinceEpoch,
     );
   }
+
+  /// Stores what a peer sent as its avatar, or clears what is on file.
+  ///
+  /// The count is the number of rows written; 0 means the peer is not in the
+  /// table yet (see `PeerDao.recordAvatar`).
+  Future<int> recordAvatar(String id, Uint8List? bytes) =>
+      _peers.recordAvatar(id, bytes);
+
+  /// Every stored avatar, keyed by device id.
+  Future<Map<String, Uint8List>> allAvatars() => _peers.allAvatars();
 
   Future<List<Peer>> trusted() async {
     final List<PeerRow> rows = await _peers.trusted();

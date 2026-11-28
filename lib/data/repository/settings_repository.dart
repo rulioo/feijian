@@ -98,6 +98,13 @@ class SettingsRepository {
 abstract final class SettingKeys {
   static const String displayName = 'display_name';
   static const String deviceIcon = 'device_icon';
+
+  /// Which version of this device's avatar is on file — design.md §4.3.
+  ///
+  /// Stored as an empty string when there is no avatar, because clearing a
+  /// preference has to be a write: the notifier only saves keys that changed,
+  /// and an omitted key would leave the old token in the database forever.
+  static const String avatarToken = 'avatar_token';
   static const String downloadFolder = 'download_folder';
   static const String confirmBeforeReceiving = 'confirm_before_receiving';
   static const String listenPort = 'listen_port';

@@ -34,6 +34,8 @@ abstract final class FrameType {
   static const String fileDone = 'file_done';
   static const String fileCancel = 'file_cancel';
   static const String xferDone = 'xfer_done';
+  static const String avatarGet = 'avatar_get';
+  static const String avatarData = 'avatar_data';
   static const String ping = 'ping';
   static const String pong = 'pong';
   static const String bye = 'bye';
@@ -86,6 +88,8 @@ class Frame {
         FrameType.ping,
         FrameType.pong,
         FrameType.bye,
+        FrameType.avatarGet,
+        FrameType.avatarData,
       }.contains(type);
 
   /// Debug rendering that never dumps a whole payload.

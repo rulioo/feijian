@@ -284,4 +284,55 @@ void main() {
       expect(peer.isOnline, isTrue);
     });
   });
+
+  group('the avatar token', () {
+    test('round-trips through encode and decode', () {
+      final AnnouncePacket original = AnnouncePacket(
+        type: AnnounceType.announce,
+        id: 'abc-123',
+        ts: _now,
+        name: 'Bob-PC',
+        deviceType: DeviceType.windows,
+        icon: DeviceIcon.desktop,
+        port: 24250,
+        avatar: '3f9a1c0d77b2e4a8',
+      );
+
+      final AnnounceDecode decoded =
+          AnnouncePacket.decode(original.encode(), now: _now);
+
+      expect(decoded.isSuccess, isTrue, reason: decoded.reason);
+      expect(decoded.packet!.avatar, '3f9a1c0d77b2e4a8');
+      expect(decoded.packet!.toPeer(fromIp: '10.0.0.5', seenAt: _now)
+          .avatarToken, '3f9a1c0d77b2e4a8');
+    });
+
+    test('is absent from a probe or a bye', () {
+      final AnnouncePacket probe = AnnouncePacket(
+        type: AnnounceType.probe,
+        id: 'abc-123',
+        ts: _now,
+        port: 24250,
+        avatar: '3f9a1c0d77b2e4a8',
+      );
+      final Map<String, Object?> body =
+          jsonDecode(utf8.decode(probe.encode())) as Map<String, Object?>;
+      expect(body.containsKey('avatar'), isFalse);
+    });
+
+    test('a token that is not one is read as no avatar at all', () {
+      // The announce is still the truth about the device; refusing it over a
+      // display detail would empty the list.
+      final AnnounceDecode decoded =
+          _decode(_validJson(<String, Object?>{'avatar': 'NOT-A-TOKEN'}));
+      expect(decoded.isSuccess, isTrue);
+      expect(decoded.packet!.avatar, isNull);
+      expect(decoded.packet!.name, 'Alice-Laptop');
+    });
+
+    test('an absent one is null, not empty', () {
+      final AnnounceDecode decoded = _decode(_validJson());
+      expect(decoded.packet!.avatar, isNull);
+    });
+  });
 }
