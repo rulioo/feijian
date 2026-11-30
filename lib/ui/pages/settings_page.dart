@@ -170,10 +170,10 @@ class SettingsPage extends ConsumerWidget {
             children: <Widget>[
               ListTile(
                 title: Text(l10n.settingsLanguage),
-                // Only English ships in v1, but the plumbing (ARB + locale
-                // override) is live so adding a language is one file.
-                trailing: const Text('English'),
-                onTap: () => _notImplemented(context),
+                subtitle: Text(_languageLabel(l10n, settings.languageCode)),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () =>
+                    _pickLanguage(context, notifier, settings.languageCode),
               ),
             ],
           ),
@@ -375,6 +375,71 @@ Future<void> _removeAvatar(WidgetRef ref, SettingsNotifier notifier) async {
   } on FileSystemException catch (error) {
     debugPrint("[avatar] could not delete this device's picture: $error");
   }
+}
+
+/// What the language row says under its title.
+String _languageLabel(AppLocalizations l10n, String? code) {
+  return switch (code) {
+    null => l10n.languageSystem,
+    'en' => l10n.languageEnglish,
+    'zh' => l10n.languageSimplifiedChinese,
+    _ => code,
+  };
+}
+
+/// Picks the UI language, or gives the choice back to the system.
+///
+/// Null is a real option here, not the absence of one: following the system is
+/// what the app did before this row existed, and a user who picks a language
+/// has to be able to undo that. `clearLanguage` exists because `copyWith`'s
+/// `??` cannot express "set this back to null".
+Future<void> _pickLanguage(
+  BuildContext context,
+  SettingsNotifier notifier,
+  String? current,
+) async {
+  final AppLocalizations l10n = AppLocalizations.of(context);
+  final List<(String?, String)> options = <(String?, String)>[
+    (null, l10n.languageSystem),
+    ('en', l10n.languageEnglish),
+    ('zh', l10n.languageSimplifiedChinese),
+  ];
+  final (String?, String)? picked = await showDialog<(String?, String)>(
+    context: context,
+    builder: (BuildContext dialogContext) => SimpleDialog(
+      title: Text(l10n.settingsLanguage),
+      children: <Widget>[
+        for (final (String?, String) option in options)
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(option),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  option.$1 == current
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  size: 20,
+                ),
+                const SizedBox(width: 12),
+                Text(option.$2),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
+  if (picked == null) {
+    // The dialog was dismissed: no choice, nothing to store.
+    return;
+  }
+  final String? code = picked.$1;
+  notifier.update(
+    (AppSettings s) => s.copyWith(
+      languageCode: code,
+      clearLanguage: code == null,
+    ),
+  );
 }
 
 Future<void> _pickDeviceIcon(

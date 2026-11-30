@@ -526,4 +526,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trayHintBody => 'Feijian is still running so it can keep receiving files. Right-click the tray icon to quit.';
+
+  @override
+  String get languageSystem => 'Follow system';
+
+  @override
+  String get languageEnglish => 'English';
+
+  @override
+  String get languageSimplifiedChinese => '简体中文';
 }

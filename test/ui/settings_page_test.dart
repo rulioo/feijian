@@ -3,6 +3,7 @@ import 'package:feijian/data/database.dart';
 import 'package:feijian/l10n/app_localizations.dart';
 import 'package:feijian/state/data_providers.dart';
 import 'package:feijian/state/providers.dart';
+import 'package:feijian/state/settings_provider.dart';
 import 'package:feijian/ui/pages/settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,6 +81,66 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  /// The same page, with the app's locale driven by the setting — which is what
+  /// [FeijianApp] does and what this page cannot show on its own.
+  Future<void> pumpSettingsFollowingLocale(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          databaseProvider.overrideWithValue(db),
+          downloadPathProvider.overrideWith(
+            (Ref ref) => Future<String>.value('/tmp/Downloads'),
+          ),
+          selfDeviceProvider.overrideWith((Ref ref) => Future<Peer>.value(self)),
+        ],
+        child: Consumer(
+          builder: (BuildContext context, WidgetRef ref, Widget? _) {
+            final String? code = ref.watch(
+              settingsProvider.select((AppSettings s) => s.languageCode),
+            );
+            return MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: code == null ? null : Locale(code),
+              home: const SettingsPage(),
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('choosing 简体中文 switches the screen, and going back undoes it', (
+    WidgetTester tester,
+  ) async {
+    await pumpSettingsFollowingLocale(tester);
+
+    await tester.tap(find.text('App language'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('简体中文'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('设置'), findsOneWidget, reason: 'the app bar');
+    expect(find.text('应用语言'), findsOneWidget, reason: 'the row');
+    expect(find.text('跟随系统'), findsNothing);
+
+    // Back to the system: the same row, the same dialog, the English label.
+    await tester.tap(find.text('应用语言'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('跟随系统'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('App language'), findsOneWidget);
+  });
 
   testWidgets('the About section carries the copyright', (
     WidgetTester tester,

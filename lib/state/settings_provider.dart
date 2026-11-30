@@ -80,6 +80,7 @@ class AppSettings {
     bool? minimizeToTray,
     bool? backgroundService,
     String? languageCode,
+    bool clearLanguage = false,
     String? avatarToken,
     bool clearAvatar = false,
   }) {
@@ -95,7 +96,10 @@ class AppSettings {
       launchAtStartup: launchAtStartup ?? this.launchAtStartup,
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       backgroundService: backgroundService ?? this.backgroundService,
-      languageCode: languageCode ?? this.languageCode,
+      // Same reason as the avatar below: `??` cannot put a preference back to
+      // null, and "follow the system" is exactly that.
+      languageCode:
+          clearLanguage ? null : (languageCode ?? this.languageCode),
       // `??` cannot express "set this back to null", and removing a picture is
       // exactly that — hence the flag rather than another sentinel.
       avatarToken:
@@ -184,7 +188,9 @@ Map<String, String> _encode(AppSettings s) {
     SettingKeys.launchAtStartup: '${s.launchAtStartup}',
     SettingKeys.minimizeToTray: '${s.minimizeToTray}',
     SettingKeys.backgroundService: '${s.backgroundService}',
-    if (s.languageCode != null) SettingKeys.languageCode: s.languageCode!,
+    // Always written, empty when following the system: an omitted key could
+    // never clear a choice that was already stored.
+    SettingKeys.languageCode: s.languageCode ?? '',
     // Always written, empty when there is none: see [SettingKeys.avatarToken].
     SettingKeys.avatarToken: s.avatarToken ?? '',
   };
@@ -220,7 +226,9 @@ AppSettings _decode(Map<String, String> stored) {
       stored[SettingKeys.backgroundService],
       defaults.backgroundService,
     ),
-    languageCode: stored[SettingKeys.languageCode],
+    languageCode: (stored[SettingKeys.languageCode] ?? '').isEmpty
+        ? null
+        : stored[SettingKeys.languageCode],
     avatarToken: (stored[SettingKeys.avatarToken] ?? '').isEmpty
         ? null
         : stored[SettingKeys.avatarToken],

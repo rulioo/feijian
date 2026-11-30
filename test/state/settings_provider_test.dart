@@ -99,4 +99,42 @@ void main() {
 
     expect(second.read(settingsProvider).confirmBeforeReceiving, isFalse);
   });
+
+  test('the language survives a restart, and can be given back to the system',
+      () async {
+    final ProviderContainer first = container();
+    first.read(settingsProvider.notifier).update(
+          (AppSettings s) => s.copyWith(languageCode: 'zh'),
+        );
+    await pumpEventQueue();
+
+    expect(
+      await SettingsRepository(db).getString(SettingKeys.languageCode),
+      'zh',
+    );
+
+    final ProviderContainer second = container();
+    second.read(settingsProvider);
+    await pumpEventQueue();
+    expect(second.read(settingsProvider).languageCode, 'zh');
+
+    // Giving the choice back is a write, not the absence of one. An omitted
+    // key would leave `zh` in the store and the app would come back in Chinese
+    // after the user asked for the system.
+    second.read(settingsProvider.notifier).update(
+          (AppSettings s) => s.copyWith(clearLanguage: true),
+        );
+    await pumpEventQueue();
+
+    expect(
+      await SettingsRepository(db).getString(SettingKeys.languageCode),
+      '',
+      reason: 'written as empty, which is the value that means "no choice"',
+    );
+
+    final ProviderContainer third = container();
+    third.read(settingsProvider);
+    await pumpEventQueue();
+    expect(third.read(settingsProvider).languageCode, isNull);
+  });
 }

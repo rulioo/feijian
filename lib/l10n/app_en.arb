@@ -292,5 +292,8 @@
     }
   },
   "trayHintTitle": "Feijian",
-  "trayHintBody": "Feijian is still running so it can keep receiving files. Right-click the tray icon to quit."
+  "trayHintBody": "Feijian is still running so it can keep receiving files. Right-click the tray icon to quit.",
+  "languageSystem": "Follow system",
+  "languageEnglish": "English",
+  "languageSimplifiedChinese": "简体中文"
 }
