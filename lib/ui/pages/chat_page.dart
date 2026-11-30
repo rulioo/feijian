@@ -1336,6 +1336,14 @@ class _Composer extends StatelessWidget {
                 maxLines: 5,
                 textInputAction: TextInputAction.send,
                 decoration: InputDecoration(hintText: l10n.composerHint),
+                // Enter sends, and the field keeps the focus. EditableText's
+                // default for a `send` action is to unfocus *before* calling
+                // `onSubmitted`, which drops the caret after every message and
+                // makes the user click back into the box to type the next one.
+                // A non-null `onEditingComplete` is how the framework is told
+                // the app has its own idea of what "done" means, and here it
+                // means "not done yet".
+                onEditingComplete: () {},
                 onSubmitted: (_) => onSend(),
               ),
             ),

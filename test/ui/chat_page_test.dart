@@ -299,6 +299,35 @@ void main() {
     expect(composer.controller?.text, isEmpty);
   });
 
+  testWidgets('Enter sends, and the composer keeps the focus', (
+    WidgetTester tester,
+  ) async {
+    await pumpChat(tester);
+
+    await tester.enterText(find.byType(TextField), 'Hello Bob');
+    await tester.pump();
+
+    // The keyboard's send action, which is what Enter produces on every
+    // platform this app ships. The framework's default is to unfocus before
+    // `onSubmitted` runs, so this is the path that used to leave the caret
+    // nowhere and make the user click back into the box.
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    await tester.pump();
+
+    final List<Message> rows = await chat.page(bob.id);
+    expect(rows.single.text, 'Hello Bob');
+
+    final EditableText field =
+        tester.widget<EditableText>(find.byType(EditableText));
+    expect(
+      field.focusNode.hasFocus,
+      isTrue,
+      reason: 'the next message can be typed without clicking back into the box',
+    );
+    expect(find.text('Hello Bob'), findsOneWidget);
+  });
+
   testWidgets('refuses to send whitespace', (WidgetTester tester) async {
     await pumpChat(tester);
 
