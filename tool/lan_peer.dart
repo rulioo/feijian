@@ -25,6 +25,11 @@
 // sends a picture or a folder, and the file is on this machine's disk to
 // compare hashes against.
 //
+// Everything sent and received is also appended, in Markdown, to
+// `<inbox>/chat.md`: every peer in one file, each entry stamped and named, and
+// every received file linked (images embedded). It is append-only and survives
+// restarts, so a test can be read back afterwards without a database.
+//
 // Commands, typed at the prompt:
 //
 //   list            peers, newest state, numbered
@@ -106,6 +111,15 @@ Future<void> main(List<String> args) async {
   );
   await inbox.create(recursive: true);
 
+  // The chat log lives beside the received files, so a folder of pictures and
+  // the Markdown that links them travel together.
+  final _ChatLog chat = _ChatLog(
+    inbox: inbox,
+    file: File('${inbox.path}${Platform.pathSeparator}${_ChatLog.fileName}'),
+    port: port,
+  );
+  await chat.start();
+
   // Subscribed before the manager starts listening: a data connection that
   // arrives with no listener is refused by the pool, and the transfer that
   // opened it is then lost. Registration is cheap; the alternative is a race
@@ -114,6 +128,7 @@ Future<void> main(List<String> args) async {
     manager: manager,
     discovery: discovery,
     inbox: inbox,
+    chat: chat,
   );
   manager.transferFrames.listen(receiver.onControlFrame);
   manager.dataConnections.listen(receiver.onDataConnection);
@@ -183,6 +198,7 @@ Future<void> main(List<String> args) async {
     }
     if (isNew) {
       _say('<$from> ${incoming.payload.text}');
+      chat.incoming(from, incoming.payload.text);
     } else {
       _say('(duplicate from $from, acked again)');
     }
@@ -212,6 +228,7 @@ Future<void> main(List<String> args) async {
     '  tcp   $port\n'
     '  udp   $discoveryPort  (multicast $kMulticastGroup)\n'
     '  inbox ${inbox.absolute.path}  (files and folders are accepted here)\n'
+    '  chat  ${chat.path}\n'
     '  type "help" for commands, "quit" to stop\n',
   );
   _printPeers(discovery);
@@ -220,7 +237,7 @@ Future<void> main(List<String> args) async {
   // rather than leaving the other side waiting out the idle timeout.
   final StreamSubscription<ProcessSignal>? interrupt = _watchInterrupt();
 
-  await _repl(manager, discovery);
+  await _repl(manager, discovery, chat);
   await interrupt?.cancel();
   await discovery.dispose();
   await manager.dispose();
@@ -228,7 +245,11 @@ Future<void> main(List<String> args) async {
 
 /// The prompt loop. Ends on `quit` or on end of input, which is what a piped
 /// stdin does: `echo "list" | feijian_peer.exe` runs one command and stops.
-Future<void> _repl(ConnectionManager manager, DiscoveryService discovery) async {
+Future<void> _repl(
+  ConnectionManager manager,
+  DiscoveryService discovery,
+  _ChatLog chat,
+) async {
   await for (final String line
       in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     final String trimmed = line.trim();
@@ -253,7 +274,7 @@ Future<void> _repl(ConnectionManager manager, DiscoveryService discovery) async 
         if (target == null) {
           break;
         }
-        await _send(manager, target, parts.skip(2).join(' '));
+        await _send(manager, target, parts.skip(2).join(' '), chat);
       case 'rescan':
       case 'r':
         // What the app's refresh button does, and the reason to have it here:
@@ -300,11 +321,13 @@ Future<void> _repl(ConnectionManager manager, DiscoveryService discovery) async 
 }
 
 /// Stores nothing and so owes nothing: the row is written before the send in
-/// the app, and here the "row" is this line of output.
+/// the app, and here the "row" is this line of output — plus the chat log,
+/// which records what actually left.
 Future<void> _send(
   ConnectionManager manager,
   Peer target,
   String text,
+  _ChatLog chat,
 ) async {
   final String body = text.trim();
   if (body.isEmpty) {
@@ -318,6 +341,7 @@ Future<void> _send(
   );
   if (sent) {
     stdout.writeln('-> ${target.name}: $body');
+    chat.outgoing(target.name, body);
     return;
   }
   // Refused rather than queued: this tool has no database, so a message it
@@ -343,21 +367,25 @@ Future<void> _send(
 /// * a zero-byte file has no chunks, so its sender's `file_done` is the only
 ///   frame that names it.
 ///
-/// What it does not do: resume, retry, publish to a gallery, or keep a history.
-/// Nothing here outlives the process either, so a transfer interrupted by
-/// `quit` is simply gone — its `.part` remains and the inbox shows it.
+/// What it does not do: resume, retry, or publish to a gallery. Nothing here
+/// outlives the process except the received files and `chat.md`, so a transfer
+/// interrupted by `quit` is simply gone — its `.part` remains and the inbox
+/// shows it.
 class _Receiver {
   _Receiver({
     required ConnectionManager manager,
     required DiscoveryService discovery,
     required Directory inbox,
+    required _ChatLog chat,
   })  : _manager = manager,
         _discovery = discovery,
-        _inbox = inbox;
+        _inbox = inbox,
+        _chat = chat;
 
   final ConnectionManager _manager;
   final DiscoveryService _discovery;
   final Directory _inbox;
+  final _ChatLog _chat;
 
   /// Transfers being received, by the sender's `xferId`.
   final Map<String, _Incoming> _live = <String, _Incoming>{};
@@ -429,6 +457,15 @@ class _Receiver {
       _log('recv', '${offer.xferId}: accepted, but the peer is gone');
       await _drop(entry, tellPeer: false);
       return;
+    }
+
+    if (offer.isDir) {
+      _chat.folder(
+        _describe(incoming.peerId, _discovery),
+        offer.name,
+        entry.sizes.length,
+        entry.root.path,
+      );
     }
 
     // A folder of empty directories carries nothing else: the directories are
@@ -747,6 +784,12 @@ class _Receiver {
       _live.remove(entry.offer.xferId);
       entry.receiver = null;
       _say('received "${entry.offer.name}" -> $path');
+      _chat.file(
+        _describe(entry.peerId, _discovery),
+        entry.offer.name,
+        path,
+        mime: entry.offer.mime,
+      );
       await _closeData(entry);
       return;
     }
@@ -758,6 +801,14 @@ class _Receiver {
           .toFrame(FrameType.fileDone),
     );
     _say('received $relPath -> $path');
+    String name = relPath;
+    for (final ManifestEntry item in entry.offer.files) {
+      if (item.relPath == relPath) {
+        name = item.name;
+        break;
+      }
+    }
+    _chat.file(_describe(entry.peerId, _discovery), name, path);
     entry.sizes.remove(relPath);
     entry.receiver = null;
     entry.relPath = null;
@@ -875,6 +926,162 @@ class _Incoming {
 
   bool done = false;
   bool anyFailed = false;
+}
+
+/// The chat log: everything sent and received, appended to `<inbox>/chat.md`.
+///
+/// One file for every device, because a tool that talks to several peers at
+/// once is still one conversation on screen. Each entry names the device and
+/// carries the local time it was written, so lines from different peers stay
+/// tellable apart without a table of ids.
+///
+/// Writes go through [_queue] one at a time. A message and a file can finish in
+/// the same event-loop turn, and two `writeAsString` calls on one file would
+/// otherwise interleave their bytes.
+class _ChatLog {
+  _ChatLog({
+    required Directory inbox,
+    required File file,
+    required int port,
+  })  : _inbox = inbox,
+        _file = file,
+        _port = port;
+
+  static const String fileName = 'chat.md';
+
+  final Directory _inbox;
+  final File _file;
+  final int _port;
+
+  String get path => _file.path;
+
+  /// The append chain. A failed write is logged and the chain carries on.
+  Future<void> _queue = Future<void>.value();
+
+  /// Writes the header when this is the file's first run. An existing file is
+  /// left alone: the log is append-only across restarts.
+  Future<void> start() async {
+    try {
+      if (await _file.exists()) {
+        return;
+      }
+      await _file.writeAsString(
+        '# Feijian chat — port $_port\n'
+        '\n'
+        'Append-only. Each entry is stamped with the local time it arrived '
+        'or left.\n'
+        '\n',
+        flush: true,
+      );
+    } on Object catch (error) {
+      _log('chat', 'could not create $_file: $error');
+    }
+  }
+
+  /// A message that arrived from [from].
+  void incoming(String from, String text) {
+    _append('**${_stamp()} · $from**\n${_quote(text)}');
+  }
+
+  /// A message this device sent to [to].
+  void outgoing(String to, String text) {
+    _append('**${_stamp()} · me → $to**\n${_quote(text)}');
+  }
+
+  /// A folder offer that was accepted, before its files land.
+  void folder(String from, String name, int files, String absoluteRoot) {
+    final String relative = _relative(absoluteRoot);
+    _append(
+      '**${_stamp()} · $from**\n'
+      'folder `$name` ($files file(s)) -> `$relative/`',
+    );
+  }
+
+  /// One received file, linked relative to this file so the inbox can be moved
+  /// as a whole. Pictures are embedded; everything else is a link.
+  void file(String from, String name, String absolutePath, {String? mime}) {
+    final String target = _destination(_relative(absolutePath));
+    final String alt = _alt(name);
+    final String body =
+        _isImage(name, mime) ? '![$alt]($target)' : '[$alt]($target)';
+    _append('**${_stamp()} · $from**\n$body');
+  }
+
+  void _append(String block) {
+    final String text = '$block\n\n';
+    _queue = _queue.then((_) async {
+      try {
+        await _file.writeAsString(text, mode: FileMode.append, flush: true);
+      } on Object catch (error) {
+        _log('chat', 'could not append to $_file: $error');
+      }
+    });
+  }
+
+  /// [absolute] as a `/`-separated path under the inbox.
+  String _relative(String absolute) {
+    final String root = _inbox.path;
+    final String prefix = root.endsWith(Platform.pathSeparator)
+        ? root
+        : '$root${Platform.pathSeparator}';
+    final String path = absolute.startsWith(prefix)
+        ? absolute.substring(prefix.length)
+        : absolute;
+    return path.replaceAll(Platform.pathSeparator, '/').replaceAll('\\', '/');
+  }
+
+  /// A Markdown link destination. Angle brackets let a name with spaces,
+  /// parentheses or CJK through without percent-encoding it into unreadability.
+  String _destination(String relative) {
+    final String safe =
+        relative.replaceAll('<', '%3C').replaceAll('>', '%3E');
+    return '<$safe>';
+  }
+
+  /// Alt text and link text are the same string; a bracket in a name would end
+  /// it early.
+  String _alt(String name) => name
+      .replaceAll('\\', r'\\')
+      .replaceAll('[', r'\[')
+      .replaceAll(']', r'\]');
+
+  /// A blockquote keeps a message with newlines one entry.
+  String _quote(String text) => text
+      .split('\n')
+      .map((String line) => line.isEmpty ? '>' : '> $line')
+      .join('\n');
+
+  static const Set<String> _imageExtensions = <String>{
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+    'svg',
+    'avif',
+    'ico',
+    'tif',
+    'tiff',
+  };
+
+  bool _isImage(String name, String? mime) {
+    if (mime != null && mime.toLowerCase().startsWith('image/')) {
+      return true;
+    }
+    final int dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) {
+      return false;
+    }
+    return _imageExtensions.contains(name.substring(dot + 1).toLowerCase());
+  }
+
+  static String _stamp() {
+    final DateTime now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${now.year}-${two(now.month)}-${two(now.day)} '
+        '${two(now.hour)}:${two(now.minute)}:${two(now.second)}';
+  }
 }
 
 void _printPeers(DiscoveryService discovery) {
