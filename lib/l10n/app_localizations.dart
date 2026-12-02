@@ -982,6 +982,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'简体中文'**
   String get languageSimplifiedChinese;
+
+  /// No description provided for @notificationServiceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Staying online to receive files'**
+  String get notificationServiceBody;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

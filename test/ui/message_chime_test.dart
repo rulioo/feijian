@@ -10,8 +10,11 @@ import 'package:feijian/data/database.dart';
 import 'package:feijian/data/repository/chat_repository.dart';
 import 'package:feijian/data/repository/peer_repository.dart';
 import 'package:feijian/data/repository/transfer_repository.dart';
+import 'package:feijian/platform/app_notifications.dart';
+import 'package:feijian/state/chat_provider.dart';
 import 'package:feijian/state/data_providers.dart';
 import 'package:feijian/state/lan_provider.dart';
+import 'package:feijian/state/providers.dart';
 import 'package:feijian/state/lan_service.dart';
 import 'package:feijian/state/settings_provider.dart';
 import 'package:feijian/state/transfer_provider.dart';
@@ -30,6 +33,23 @@ import 'package:flutter_test/flutter_test.dart';
 /// exactly what the Windows embedder plays and exactly what Android *ignores* —
 /// the reason `MainActivity.kt` has a handler of its own. That Android branch is
 /// not covered here and cannot be: it needs a device.
+/// The peer the tests' messages come from, as the device list shows it.
+const Peer _peerBob = Peer(
+  id: 'peer-bob',
+  name: 'Bob',
+  deviceType: DeviceType.windows,
+  icon: DeviceIcon.desktop,
+);
+
+/// A device that has left the network: its conversation is still in the
+/// database, but the discovery table no longer lists it.
+const Peer _peerGone = Peer(
+  id: 'peer-gone',
+  name: 'Gone',
+  deviceType: DeviceType.windows,
+  icon: DeviceIcon.desktop,
+);
+
 void main() {
   late AppDatabase db;
   late ConnectionManager manager;
@@ -78,7 +98,12 @@ void main() {
     await db.close();
   });
 
-  Future<ProviderContainer> pump(WidgetTester tester) async {
+  Future<ProviderContainer> pump(
+    WidgetTester tester, {
+    AppNotifications? notifications,
+    List<Peer> listedPeers = const <Peer>[_peerBob],
+    Stream<List<Peer>>? peerStream,
+  }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (MethodCall call) async {
@@ -96,9 +121,18 @@ void main() {
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
         databaseProvider.overrideWithValue(db),
+        // What the device list shows. The badge counts only these, so the list
+        // has to be under the test's control — and overriding it also keeps a
+        // real UDP discovery service out of the test.
+        discoveredPeersProvider.overrideWith(
+          (Ref ref) => peerStream ?? Stream<List<Peer>>.value(listedPeers),
+        ),
         lanServiceProvider.overrideWith((Ref ref) => lan),
         transferServiceProvider.overrideWith(
           (Ref ref) => Future<TransferService>.value(transfers),
+        ),
+        appNotificationsProvider.overrideWithValue(
+          notifications ?? _FakeNotifications(),
         ),
       ],
     );
@@ -120,9 +154,13 @@ void main() {
   }
 
   /// Lets the platform call an unawaited `play` leaves behind come back.
-  Future<void> settle(WidgetTester tester) async {
-    await tester.pump();
-    await tester.pump();
+  ///
+  /// A notification also waits on two database reads, so the tests that post
+  /// one ask for more turns than the ones that only ring.
+  Future<void> settle(WidgetTester tester, {int rounds = 2}) async {
+    for (int i = 0; i < rounds; i++) {
+      await tester.pump();
+    }
   }
 
   testWidgets('a message from a peer rings once', (WidgetTester tester) async {
@@ -201,6 +239,140 @@ void main() {
 
     expect(rings(), 1);
   });
+
+  testWidgets('in front the app rings and posts nothing', (
+    WidgetTester tester,
+  ) async {
+    final _FakeNotifications notifications = _FakeNotifications();
+    await pump(tester, notifications: notifications);
+
+    lan.arrive();
+    await settle(tester);
+
+    expect(rings(), 1);
+    expect(
+      notifications.shown,
+      isEmpty,
+      reason: 'a notification over an app the user is looking at is noise',
+    );
+  });
+
+  testWidgets('behind another app the message becomes a notification', (
+    WidgetTester tester,
+  ) async {
+    final _FakeNotifications notifications = _FakeNotifications();
+    await pump(tester, notifications: notifications);
+    await ChatRepository(db).storeIncoming(
+      msgId: 'm1',
+      peerId: 'peer-bob',
+      text: 'are you there?',
+      now: DateTime(2026, 1, 1, 9),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    lan.arrive();
+    await settle(tester, rounds: 6);
+
+    expect(notifications.shown, isNotEmpty);
+    expect(notifications.shown.last.body, contains('are you there?'));
+    expect(
+      notifications.shown.last.count,
+      1,
+      reason: 'the unread count is what becomes the launcher badge',
+    );
+    expect(
+      rings(),
+      0,
+      reason: 'the notification is the announcement, so the tone is not also rung',
+    );
+  });
+
+  testWidgets('the badge counts only conversations the list shows', (
+    WidgetTester tester,
+  ) async {
+    // A conversation outlives its device: discovery drops a peer a minute after
+    // its last announce, but the unread it left behind stays in the database.
+    // Counting it made the badge one higher than any number on screen, with
+    // nothing the user could open to clear it.
+    final _FakeNotifications notifications = _FakeNotifications();
+    final StreamController<List<Peer>> peers =
+        StreamController<List<Peer>>();
+    addTearDown(peers.close);
+    final ProviderContainer container = await pump(
+      tester,
+      notifications: notifications,
+      peerStream: peers.stream,
+    );
+    peers.add(const <Peer>[]);
+    await settle(tester, rounds: 6);
+
+    await ChatRepository(db).storeIncoming(
+      msgId: 'm-old',
+      peerId: _peerGone.id,
+      text: 'still there?',
+      now: DateTime(2026, 1, 1, 9),
+    );
+    container.read(chatEventsProvider).notify(_peerGone.id);
+    await settle(tester, rounds: 6);
+
+    expect(
+      notifications.counts.where((int n) => n > 0),
+      isEmpty,
+      reason: 'a conversation the list does not show does not raise the badge',
+    );
+
+    // The device announces again: it is on the list, so its unread counts —
+    // the database never lost it.
+    peers.add(const <Peer>[_peerGone]);
+    await settle(tester, rounds: 6);
+
+    expect(notifications.counts, contains(1));
+  });
+
+  testWidgets('reading everything takes the notification away', (
+    WidgetTester tester,
+  ) async {
+    final _FakeNotifications notifications = _FakeNotifications();
+    final ProviderContainer container =
+        await pump(tester, notifications: notifications);
+    await ChatRepository(db).storeIncoming(
+      msgId: 'm1',
+      peerId: 'peer-bob',
+      text: 'hello',
+      now: DateTime(2026, 1, 1, 9),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    lan.arrive();
+    await settle(tester, rounds: 6);
+
+    await ChatRepository(db).markRead('peer-bob');
+    container.read(chatEventsProvider).notify('peer-bob');
+    await settle(tester, rounds: 6);
+
+    expect(notifications.cleared, greaterThan(0));
+  });
+
+  testWidgets('the background service follows the setting', (
+    WidgetTester tester,
+  ) async {
+    final _FakeNotifications notifications = _FakeNotifications();
+    final ProviderContainer container =
+        await pump(tester, notifications: notifications);
+    await settle(tester, rounds: 6);
+
+    expect(
+      notifications.started,
+      1,
+      reason: 'the setting is on by default, and the app started in front',
+    );
+
+    container.read(settingsProvider.notifier).update(
+          (AppSettings s) => s.copyWith(backgroundService: false),
+        );
+    await settle(tester, rounds: 6);
+
+    expect(notifications.stopped, 1);
+  });
 }
 
 /// A `LanService` whose arrivals the test sends.
@@ -265,3 +437,49 @@ class _NoPeers implements PeerSource {
   @override
   bool forget(String id) => false;
 }
+
+/// Stands in for the Android notifications, which cannot run on this machine.
+class _FakeNotifications extends AppNotifications {
+  _FakeNotifications();
+
+  final List<({String body, int count})> shown =
+      <({String body, int count})>[];
+  final List<int> counts = <int>[];
+  int cleared = 0;
+  int started = 0;
+  int stopped = 0;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<void> show({
+    required String title,
+    required String body,
+    required int count,
+    bool alert = true,
+  }) async {
+    shown.add((body: body, count: count));
+  }
+
+  @override
+  Future<void> setCount(int count) async {
+    counts.add(count);
+  }
+
+  @override
+  Future<void> clear() async {
+    cleared++;
+  }
+
+  @override
+  Future<void> startService({String? title, String? body}) async {
+    started++;
+  }
+
+  @override
+  Future<void> stopService() async {
+    stopped++;
+  }
+}
+

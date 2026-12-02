@@ -147,5 +147,6 @@
   "trayHintBody": "飞件仍在运行，以便继续接收文件。右键点击托盘图标可以退出。",
   "languageSystem": "跟随系统",
   "languageEnglish": "English",
-  "languageSimplifiedChinese": "简体中文"
+  "languageSimplifiedChinese": "简体中文",
+  "notificationServiceBody": "保持在线，以便接收文件"
 }

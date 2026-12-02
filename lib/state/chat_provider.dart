@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/message.dart';
@@ -178,8 +179,16 @@ class ChatController extends AutoDisposeFamilyAsyncNotifier<ChatState, String> {
         .where((Transfer t) => t.peerId == peerId)
         .listen(_onTransferChanged);
 
+    // A conversation left open in the background is not being read. Coming back
+    // is when it is on screen again, and that is the moment to catch up on what
+    // arrived while the app was away.
+    final AppLifecycleListener lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(refresh()),
+    );
+
     ref.onDispose(() {
       _draftTimer?.cancel();
+      lifecycle.dispose();
       unawaited(changes?.cancel());
       unawaited(moving?.cancel());
     });
@@ -596,7 +605,19 @@ class ChatController extends AutoDisposeFamilyAsyncNotifier<ChatState, String> {
   /// It is deliberately **not** `LanService.messagesChanged`: this controller
   /// listens to that stream, so announcing a read on it would refresh, which
   /// marks read, which announces again.
+  ///
+  /// **Only a message the user can see counts as read.** The page outlives the
+  /// app going to the background — Android keeps the engine alive behind the
+  /// foreground service — and a controller that kept marking read there would
+  /// empty the badge and make `MessageChime` clear the notification it had just
+  /// posted for exactly the messages the user is away for. Resuming the app is
+  /// what [build]'s lifecycle listener answers with a refresh.
   Future<void> _markRead() async {
+    final AppLifecycleState? lifecycle =
+        WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
     await _chat.markRead(peerId);
     ref.read(chatEventsProvider).notify(peerId);
   }

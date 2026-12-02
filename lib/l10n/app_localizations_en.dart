@@ -535,4 +535,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get languageSimplifiedChinese => '简体中文';
+
+  @override
+  String get notificationServiceBody => 'Staying online to receive files';
 }

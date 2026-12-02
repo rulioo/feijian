@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/discovery/discovery_service.dart';
 import '../core/discovery/network_interfaces.dart';
 import '../core/models/peer.dart';
+import '../platform/app_notifications.dart';
 import '../platform/device_identity.dart';
 import '../platform/download_path.dart';
 import '../platform/file_chooser.dart';
@@ -185,6 +186,11 @@ final FutureProvider<String> downloadPathProvider = FutureProvider<String>((
 final Provider<FileChooser> fileChooserProvider = Provider<FileChooser>(
   (Ref ref) => const FileChooser(),
 );
+
+/// System notifications, in a provider so a widget test can stand in for the
+/// Android implementation — the one branch that cannot run on this machine.
+final Provider<AppNotifications> appNotificationsProvider =
+    Provider<AppNotifications>((Ref ref) => const AppNotifications());
 
 String _hostname() {
   try {

@@ -528,4 +528,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get languageSimplifiedChinese => '简体中文';
+
+  @override
+  String get notificationServiceBody => '保持在线，以便接收文件';
 }

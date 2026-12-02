@@ -1,14 +1,24 @@
 package com.feijian.lan
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -33,6 +43,17 @@ class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
 
     /**
+     * What the one summary notification currently says.
+     *
+     * Kept so a change in the unread *count* can rebuild the same notification
+     * with the same text -- updating the badge without pretending a new message
+     * arrived.
+     */
+    private var lastNotificationTitle: String? = null
+    private var lastNotificationBody: String? = null
+    private var lastNotificationCount: Int = 0
+
+    /**
      * Where a gallery publish is copied on.
      *
      * A picture can be tens of megabytes, and the copy has to be off the
@@ -45,6 +66,12 @@ class MainActivity : FlutterActivity() {
 
     /** Answers channel calls on, because [ioExecutor] is not allowed to. */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        createNotificationChannels()
+        requestNotificationPermission()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -61,6 +88,41 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "play" -> result.success(playNotificationSound())
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "show" -> {
+                        showMessageNotification(
+                            title = call.argument<String>("title") ?: "Feijian",
+                            body = call.argument<String>("body") ?: "",
+                            count = call.argument<Int>("count") ?: 0,
+                            alert = call.argument<Boolean>("alert") ?: true,
+                        )
+                        result.success(true)
+                    }
+                    "setCount" -> {
+                        updateMessageCount(call.argument<Int>("count") ?: 0)
+                        result.success(true)
+                    }
+                    "clear" -> {
+                        clearMessageNotification()
+                        result.success(true)
+                    }
+                    "startService" -> {
+                        startBackgroundService(
+                            title = call.argument<String>("title"),
+                            body = call.argument<String>("body"),
+                        )
+                        result.success(true)
+                    }
+                    "stopService" -> {
+                        stopService(Intent(this, FeijianService::class.java))
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -316,6 +378,142 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * The two channels this app posts on.
+     *
+     * Created at startup rather than on the first message: Android silently
+     * drops a notification posted to a channel that does not exist, and a
+     * channel the user cannot find in Settings until the first arrival is one
+     * they cannot silence.
+     */
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                MESSAGES_CHANNEL_ID,
+                "Messages",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "A device on the local network sent a message or a file."
+            },
+        )
+        FeijianService.ensureChannel(this)
+    }
+
+    /**
+     * Android 13 and later refuse notifications an app has not asked for.
+     *
+     * Asked once at launch, which is also the moment the user has opened the app
+     * on purpose. A refusal is not an error and is not reported: the chat itself
+     * still works, and the notification setting simply stops having an effect.
+     */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            PERMISSION_REQUEST,
+        )
+    }
+
+    /** The one summary notification, refreshed in place. */
+    private fun showMessageNotification(
+        title: String,
+        body: String,
+        count: Int,
+        alert: Boolean,
+    ) {
+        lastNotificationTitle = title
+        lastNotificationBody = body
+        lastNotificationCount = count
+        postMessage(alert)
+    }
+
+    /** The badge number moved without a new message; never alerts. */
+    private fun updateMessageCount(count: Int) {
+        if (lastNotificationTitle == null) return
+        lastNotificationCount = count
+        postMessage(alert = false)
+    }
+
+    private fun postMessage(alert: Boolean) {
+        val title = lastNotificationTitle ?: return
+        val body = lastNotificationBody ?: ""
+        val notification = NotificationCompat.Builder(this, MESSAGES_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_feijian)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setNumber(lastNotificationCount)
+            // What turns the number into a launcher badge on the launchers that
+            // support one. Android has no badge API of its own: the badge is a
+            // property of a notification.
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+            // A count change updates the same notification silently; a new
+            // message alerts.
+            .setOnlyAlertOnce(!alert)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(contentIntent())
+            .build()
+        try {
+            NotificationManagerCompat.from(this)
+                .notify(MESSAGE_NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            android.util.Log.w(NOTIFICATIONS_TAG, "could not post a notification", e)
+        }
+    }
+
+    private fun clearMessageNotification() {
+        lastNotificationTitle = null
+        lastNotificationBody = null
+        lastNotificationCount = 0
+        NotificationManagerCompat.from(this).cancel(MESSAGE_NOTIFICATION_ID)
+    }
+
+    private fun contentIntent(): PendingIntent {
+        val open = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * Starts the foreground service of section 7.1.
+     *
+     * Called from Dart while the app is on screen: Android 8 refuses a service
+     * started from the background, and this is the one moment it is guaranteed
+     * to be in front.
+     */
+    private fun startBackgroundService(title: String?, body: String?) {
+        val intent = Intent(this, FeijianService::class.java).apply {
+            if (title != null) putExtra(FeijianService.EXTRA_TITLE, title)
+            if (body != null) putExtra(FeijianService.EXTRA_BODY, body)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(NOTIFICATIONS_TAG, "could not start the background service", e)
+        }
+    }
+
     override fun onDestroy() {
         // Released explicitly: a lock finalised while still held leaves the
         // firmware filtering multicast for whatever runs next.
@@ -337,6 +535,11 @@ class MainActivity : FlutterActivity() {
         const val LOCK_TAG = "feijian"
         const val SOUND_TAG = "feijian"
         const val GALLERY_TAG = "feijian"
+        const val NOTIFICATIONS_CHANNEL = "com.feijian.lan/notifications"
+        const val NOTIFICATIONS_TAG = "feijian"
+        const val MESSAGES_CHANNEL_ID = "feijian_messages"
+        const val MESSAGE_NOTIFICATION_ID = 2
+        const val PERMISSION_REQUEST = 1001
 
         /** The album the user finds received pictures in. */
         const val GALLERY_FOLDER = "Feijian"

@@ -57,7 +57,7 @@ void main() {
   late ChatRepository chat;
   late PeerRepository peers;
   late _NoPeers discovery;
-  late LanService service;
+  late _QuietService service;
   late _SpyTransfers transfers;
 
   /// Where the files these tests send actually live.
@@ -272,6 +272,60 @@ void main() {
     expect(find.byIcon(Icons.schedule), findsOneWidget);
     expect(find.byIcon(Icons.check), findsNothing);
     expect(find.byIcon(Icons.error_outline), findsNothing);
+  });
+
+  testWidgets('a message that arrives in the background stays unread', (
+    WidgetTester tester,
+  ) async {
+    await pumpChat(tester);
+    expect(await chat.unreadCount(bob.id), 0);
+
+    // The user leaves the app with this conversation still open. Android keeps
+    // the page alive behind the foreground service, so the controller keeps
+    // receiving events — but nobody is looking at them.
+    for (final AppLifecycleState state in <AppLifecycleState>[
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+
+    await chat.storeIncoming(
+      msgId: 'in-away',
+      peerId: bob.id,
+      text: 'while away',
+      now: DateTime(2026, 1, 2, 10),
+    );
+    // What the service's `messagesChanged` does to the page.
+    final ProviderContainer container = ProviderScope.containerOf(
+      tester.element(find.byType(ChatPage)),
+    );
+    await container.read(chatProvider(bob.id).notifier).refresh();
+    for (int i = 0; i < 8; i++) {
+      await tester.pump();
+    }
+
+    expect(
+      await chat.unreadCount(bob.id),
+      1,
+      reason: 'reading requires a user in front of the page, not just a page',
+    );
+
+    for (final AppLifecycleState state in <AppLifecycleState>[
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    for (int i = 0; i < 8; i++) {
+      await tester.pump();
+    }
+
+    expect(await chat.unreadCount(bob.id), 0, reason: 'now it is being read');
+    expect(find.text('while away'), findsOneWidget, reason: 'and on screen');
   });
 
   testWidgets('sends what was typed and clears the composer', (
